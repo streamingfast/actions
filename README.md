@@ -502,6 +502,48 @@ The Go program is tested with fakes for the scanner, GitHub and the registry (`c
 
 The image contains the [Docker Scout CLI](https://github.com/docker/scout-cli), released under the [Docker Subscription Service Agreement](https://www.docker.com/legal/docker-subscription-service-agreement/), as published by Docker (`docker/scout-cli`, pinned by digest).
 
+## sdlc-checks
+
+Dependency review and secret scanning of a pull request in one job. A private repository job is billed rounded up to the minute and each check takes seconds, so one job costs half of two.
+
+| Input | Default | Purpose |
+|---|---|---|
+| `dependency-review` | `true` | `true` fails on high and critical advisories of added dependencies, `warn-only` reports without failing, `false` skips |
+| `secret-scanning` | `true` | `true` runs the secret scanning review, `false` skips it |
+| `secrets-alerts-token` | | Token of the secret scanning review, required when `secret-scanning` is `true` (the step fails clearly when empty). Composite actions cannot read secrets, so the caller passes `${{ secrets.SECRETS_ALERTS }}` |
+
+The dependency review action cannot exclude paths, so it only warns and a following step fails the job. A repository lists the path prefixes to ignore in `.github/dependency-review-exclude-paths`, one per line, `#` starts a comment:
+
+```
+# test fixtures are not shipped
+testdata/
+```
+
+The secret scanning runs even when the dependency review failed, so both results show on one push. It is skipped on pull requests from forks, which get no secrets. The caller keeps the `pull_request` trigger, the permissions, the job id (`sdlc-checks`, the name of the required status check) and the skip of Dependabot, which gets a read-only token and no secrets (a skipped job satisfies the required check).
+
+### `.github/workflows/sdlc-checks.yml`
+
+```yaml
+name: SDLC checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  sdlc-checks:
+    if: github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    steps:
+      # Pull requests from forks need no condition here: they get no secrets, so the action
+      # skips the secret scanning for them and still runs the dependency review
+      - uses: streamingfast/actions/sdlc-checks@v1
+        with:
+          secrets-alerts-token: ${{ secrets.SECRETS_ALERTS }}
+```
+
 ## Tagging
 
 Consumers pin to `@v1`, a moving tag updated on every backward-compatible change:

@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.6.0
+
+### Added
+
+- Add `sdlc-checks`, dependency review and secret scanning of a pull request in one job. Inputs `dependency-review` (`true`, `warn-only`, `false`), `secret-scanning` (`true`, `false`) and `secrets-alerts-token`. High and critical advisories fail the job except under the path prefixes of the optional `.github/dependency-review-exclude-paths`
+
 ## v1.5.1
 
 ### Security

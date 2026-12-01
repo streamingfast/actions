@@ -1,0 +1,94 @@
+name: sdlc-checks
+description: Dependency review and secret scanning of a pull request in one job
+inputs:
+  dependency-review:
+    description: '"true" fails on high and critical advisories of added dependencies (minus .github/dependency-review-exclude-paths), "warn-only" reports without failing, "false" skips'
+    required: false
+    default: "true"
+  secret-scanning:
+    description: '"true" runs the secret scanning review, "false" skips it'
+    required: false
+    default: "true"
+  secrets-alerts-token:
+    description: Token of the secret scanning review (callers pass secrets.SECRETS_ALERTS, composite actions cannot read secrets). Required when secret-scanning is "true"
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Validate inputs
+      shell: bash
+      env:
+        DEPENDENCY_REVIEW: ${{ inputs.dependency-review }}
+        SECRET_SCANNING: ${{ inputs.secret-scanning }}
+      run: |
+        case "$DEPENDENCY_REVIEW" in
+          true | warn-only | false) ;;
+          *) echo "::error title=sdlc-checks::dependency-review must be true, warn-only or false, got '$DEPENDENCY_REVIEW'"; exit 1 ;;
+        esac
+        case "$SECRET_SCANNING" in
+          true | false) ;;
+          *) echo "::error title=sdlc-checks::secret-scanning must be true or false, got '$SECRET_SCANNING'"; exit 1 ;;
+        esac
+
+    - name: Checkout repository
+      if: inputs.dependency-review == 'true'
+      uses: actions/checkout@v6
+
+    - name: Dependency review
+      id: review
+      if: inputs.dependency-review != 'false'
+      uses: actions/dependency-review-action@v5
+      with:
+        warn-only: true
+
+    # The dependency review action cannot exclude paths, so it only warns and this step decides.
+    - name: Fail on high and critical advisories
+      if: inputs.dependency-review == 'true'
+      shell: bash
+      env:
+        EXCLUDE_PATHS_FILE: .github/dependency-review-exclude-paths
+        VULNERABLE_CHANGES: ${{ steps.review.outputs.vulnerable-changes }}
+      run: |
+        # Fails on high and critical advisories, except in dependency files under a path prefix
+        # listed in the optional exclude paths file (one per line, '#' starts a comment).
+        excluded='[]'
+        if [ -f "$EXCLUDE_PATHS_FILE" ]; then
+          excluded=$(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$EXCLUDE_PATHS_FILE" \
+            | grep -v '^$' | sed 's|^/||' | jq -R . | jq -s .)
+        fi
+        failing=$(jq -r --argjson excluded "$excluded" '
+          .[]
+          | select(.change_type == "added")
+          | .manifest as $manifest
+          | select(any($excluded[]; . as $prefix | $manifest | startswith($prefix)) | not)
+          | .name as $name | .version as $version
+          | .vulnerabilities[]
+          | select(.severity == "high" or .severity == "critical")
+          | "\($manifest) » \($name)@\($version): \(.advisory_ghsa_id) (\(.severity))"
+        ' <<< "${VULNERABLE_CHANGES:-[]}")
+        if [ -n "$failing" ]; then
+          echo "$failing"
+          exit 1
+        fi
+
+    # !cancelled() runs the scan even when the dependency review failed, so both results show on one push.
+    # Forks get no secrets, so their pull requests are not scanned.
+    - name: Check the secret scanning token
+      if: ${{ !cancelled() && inputs.secret-scanning == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.secrets-alerts-token }}
+      run: |
+        if [ -z "$TOKEN" ]; then
+          echo "::error title=sdlc-checks::secrets-alerts-token is empty but secret-scanning is true, pass the SECRETS_ALERTS secret as secrets-alerts-token or set secret-scanning to false"
+          exit 1
+        fi
+
+    - name: Secret scanning review
+      if: ${{ !cancelled() && inputs.secret-scanning == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
+      uses: advanced-security/secret-scanning-review-action@v2.2.8
+      with:
+        token: ${{ inputs.secrets-alerts-token }}
+        fail-on-alert: true
+        runtime: python
