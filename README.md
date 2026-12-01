@@ -537,6 +537,8 @@ jobs:
     if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     steps:
+      # Pull requests from forks need no condition here: they get no secrets, so the action
+      # skips the secret scanning for them and still runs the dependency review
       - uses: streamingfast/actions/sdlc-checks@v1
         with:
           secrets-alerts-token: ${{ secrets.SECRETS_ALERTS }}

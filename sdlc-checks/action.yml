@@ -16,6 +16,21 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Validate inputs
+      shell: bash
+      env:
+        DEPENDENCY_REVIEW: ${{ inputs.dependency-review }}
+        SECRET_SCANNING: ${{ inputs.secret-scanning }}
+      run: |
+        case "$DEPENDENCY_REVIEW" in
+          true | warn-only | false) ;;
+          *) echo "::error title=sdlc-checks::dependency-review must be true, warn-only or false, got '$DEPENDENCY_REVIEW'"; exit 1 ;;
+        esac
+        case "$SECRET_SCANNING" in
+          true | false) ;;
+          *) echo "::error title=sdlc-checks::secret-scanning must be true or false, got '$SECRET_SCANNING'"; exit 1 ;;
+        esac
+
     - name: Checkout repository
       if: inputs.dependency-review == 'true'
       uses: actions/checkout@v6
@@ -66,7 +81,7 @@ runs:
         TOKEN: ${{ inputs.secrets-alerts-token }}
       run: |
         if [ -z "$TOKEN" ]; then
-          echo "::error title=sdlc-checks::secrets-alerts-token is empty but secret-scanning is true, pass secrets-alerts-token: \${{ secrets.SECRETS_ALERTS }} or set secret-scanning: false"
+          echo "::error title=sdlc-checks::secrets-alerts-token is empty but secret-scanning is true, pass the SECRETS_ALERTS secret as secrets-alerts-token or set secret-scanning to false"
           exit 1
         fi
 
