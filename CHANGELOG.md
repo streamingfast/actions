@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.7.0
+
+### Changed
+
+- Bump the actions used by `sdlc-checks`: `actions/checkout` v6 to v7 and `advanced-security/secret-scanning-review-action` v2.2.8 to v3 (certifi and urllib3 security updates). The secret scanning review runs with `fail-closed: true` (the v3 default, set explicitly): a GitHub API error that prevents a complete review, such as a pull request with more than 250 commits read by a token without `Contents` read, or pull request comments the token cannot read, now fails the job instead of passing with a warning. The `SECRETS_ALERTS` token needs secret scanning alerts, `Contents` and pull requests read, and pull requests write for the summary comment
+- Bump `actions/checkout` to v7 in the `README.md` examples and `actions/checkout`, `actions/setup-go`, `docker/setup-qemu-action`, `docker/setup-buildx-action`, `docker/login-action` and `docker/build-push-action` to their latest major in the `image-scan` image workflow. No input, output or behaviour change for callers of `@v1`
+
 ## v1.6.0
 
 ### Added

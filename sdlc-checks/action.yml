@@ -33,7 +33,7 @@ runs:
 
     - name: Checkout repository
       if: inputs.dependency-review == 'true'
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7
 
     - name: Dependency review
       id: review
@@ -87,8 +87,10 @@ runs:
 
     - name: Secret scanning review
       if: ${{ !cancelled() && inputs.secret-scanning == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
-      uses: advanced-security/secret-scanning-review-action@v2.2.8
+      uses: advanced-security/secret-scanning-review-action@v3
       with:
         token: ${{ inputs.secrets-alerts-token }}
         fail-on-alert: true
+        # v3 default, explicit: an API error that blocks a complete review fails the job instead of passing it
+        fail-closed: true
         runtime: python
