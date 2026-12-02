@@ -1,0 +1,13 @@
+name: scratch sdlc-checks
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  sdlc-checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./sdlc-checks
+        with:
+          secrets-alerts-token: ${{ secrets.SECRETS_ALERTS }}
