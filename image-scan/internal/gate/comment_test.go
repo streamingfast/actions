@@ -28,7 +28,7 @@ func TestPublish(t *testing.T) {
 		require.NoError(t, h.g.Publish(t.Context(), image, findings("report body\n", "report body\n")))
 		assert.Contains(t, h.readSummary(), "## Image scan ("+image+")", "summary written")
 		assert.Len(t, h.gh.Logged("comment create"), 1, "created when missing")
-		assert.Contains(t, h.gh.Logged("comment create")[0], "o/r#7 <!-- image-scan:"+image+" -->\n## Image scan ("+image+")\n\nreport body", "marker carries the image")
+		assert.Contains(t, h.gh.Logged("comment create")[0], "o/r#7 <!-- image-scan:"+image+" -->\nreport body", "marker carries the image")
 	})
 
 	t.Run("updates its own comment only", func(t *testing.T) {
@@ -98,6 +98,45 @@ func TestPublishCleanScanIsQuiet(t *testing.T) {
 	assert.Contains(t, update, "no critical/high vulnerabilities in img", "with the one line")
 	assert.NotContains(t, update, "full report", "not the full report")
 	assert.NotContains(t, h.gh.Log, "56", "the other image is left alone")
+}
+
+func TestPublishFixedKeepsThePreviousReport(t *testing.T) {
+	clean := gate.ScanResult{Code: 0, Enforce: true, Report: "full report\n", Comment: "#### ✅ clean\n", FixedComment: "#### ✅ fixed\n"}
+	failing := "<!-- image-scan:img -->\n#### ❌ Image scan `img` (1 high)\n\n| CVE |\n"
+
+	h := commentHarness(t, "pull_request")
+	h.gh.Comments = []github.Comment{{ID: 55, Body: failing}}
+	require.NoError(t, h.g.Publish(t.Context(), "img", clean))
+	update := h.gh.Logged("comment update")[0]
+	assert.True(t, strings.HasPrefix(update, "o/r/55 <!-- image-scan:img -->\n#### ✅ fixed\n\n<!-- image-scan:previous -->\n<details><summary>Previous report</summary>\n\n#### ❌ Image scan `img` (1 high)"), update)
+	assert.True(t, strings.HasSuffix(update, "</details>\n<!-- /image-scan:previous -->"), update)
+
+	t.Run("a second clean run keeps the same previous report, not nested", func(t *testing.T) {
+		h2 := commentHarness(t, "pull_request")
+		h2.gh.Comments = []github.Comment{{ID: 55, Body: strings.TrimPrefix(update, "o/r/55 ")}}
+		require.NoError(t, h2.g.Publish(t.Context(), "img", clean))
+		again := h2.gh.Logged("comment update")[0]
+		assert.Equal(t, update, again)
+		assert.Equal(t, 1, strings.Count(again, "Previous report"))
+	})
+
+	t.Run("a clean comment has no previous report", func(t *testing.T) {
+		h2 := commentHarness(t, "pull_request")
+		h2.gh.Comments = []github.Comment{{ID: 55, Body: "<!-- image-scan:img -->\n#### ✅ clean\n"}}
+		require.NoError(t, h2.g.Publish(t.Context(), "img", clean))
+		assert.Equal(t, "o/r/55 <!-- image-scan:img -->\n#### ✅ clean", h2.gh.Logged("comment update")[0])
+	})
+
+	t.Run("a legacy comment drops its scanner report", func(t *testing.T) {
+		h2 := commentHarness(t, "pull_request")
+		legacy := "<!-- image-scan:img -->\n## Image scan (img)\n\n### Vulnerabilities (1)\n\n| CVE |\n\n<details><summary>Scanner report</summary>\n\n</table></details>broken\n\n</details>"
+		h2.gh.Comments = []github.Comment{{ID: 55, Body: legacy}}
+		require.NoError(t, h2.g.Publish(t.Context(), "img", clean))
+		got := h2.gh.Logged("comment update")[0]
+		assert.Contains(t, got, "<summary>Previous report</summary>\n\n### Vulnerabilities (1)\n\n| CVE |\n\n</details>")
+		assert.NotContains(t, got, "broken")
+		assert.NotContains(t, got, "## Image scan")
+	})
 }
 
 func TestPublishFindingsPostsTheCommentFile(t *testing.T) {

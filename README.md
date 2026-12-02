@@ -158,6 +158,7 @@ Scans container images for critical/high vulnerabilities. The scanner is an impl
 | Action | Purpose |
 |---|---|
 | `image-scan/gate` | CI gate: fails on findings (unless advisory), names the CVEs, honors VEX risk acceptances, writes the report to the job summary and, on a pull request, a quiet comment (nothing when clean) |
+| `image-scan/prescan` | Scans the base images of a Dockerfile (and optionally its lockfiles) before the build, to fail in seconds instead of after it |
 | `image-scan/weekly` | Scans the latest release and keeps one GitHub issue per CVE |
 
 Both need a Docker Hub account for the scanner (`dockerhub-user`, `dockerhub-password`) and run on a `ubuntu-*` runner (Linux with Docker, the image is `linux/amd64` and `linux/arm64`).
@@ -203,8 +204,8 @@ Exit codes of the scanner: findings fail the step right away (no retry), anythin
 
 The job summary always holds the full report. The PR comment is quieter:
 
-- **clean scan**: nothing is posted. When an earlier (failing) run of the pull request already left the comment, it is updated to one line, `✅ Image scan: no critical/high vulnerabilities in <image> (<short digest>)`, so the pull request shows the problem is resolved. With `vex-location` the line adds `, N accepted via VEX` and a collapsed list of those CVEs, an accepted risk stays visible;
-- **findings** (also in advisory mode, with its banner): the CVE table first, the long scanner report in a collapsed `<details>` block;
+- **findings** (also in advisory mode, with ⚠️ and its banner): a title naming the image without its digest and the count per severity, like `❌ Image scan `ghcr.io/org/app` (1 critical, 2 high)`, so the comments of several images of one pull request are told apart, then the CVE table (each CVE linked to its scanner page) and a footer with the short digest and a link to the run, whose job summary holds the full scanner report;
+- **clean scan**: nothing is posted. When an earlier (failing) run of the pull request already left the comment, it is updated: the title says `fixed, no critical/high vulnerabilities left` and the earlier report stays below it, collapsed, so the pull request shows what was resolved. With `vex-location` the title adds `, N accepted via VEX` and a collapsed list of those CVEs, an accepted risk stays visible;
 - **skipped scan** (`scan-paths` or `skip-reason`): no comment is added (`skip-reason` still records itself in the summary and the issue).
 
 `scan-paths` diffs `HEAD^1 HEAD`, the checkout of a `pull_request` being the merge commit: check out with `fetch-depth: 2`. The image build stays the caller's and runs either way. The caller keeps its own `if:` for fork and dependabot pull requests, which have no access to secrets.
@@ -435,6 +436,54 @@ jobs:
 ```
 
 Anyone who can dispatch the workflow (write access to the repository) can use the bypass. To require an approval, run the job in a protected GitHub environment (`environment:` on the job, with required reviewers): the dispatch then waits for a reviewer, whose approval is part of the audit trail. The issue is the record to follow up on, close it only once the image is scanned.
+
+### `image-scan/prescan`
+
+The gate only knows the image once it is built and pushed, 5 to 20 minutes in. Most findings come from the base image (the OS packages of `alpine`, `debian`, ...) or from the dependencies of the lockfiles, both known before the build: the prescan reads the `FROM` lines of the Dockerfile and scans those images from their registry, and optionally the lockfiles of the source, in seconds. Run it in a job of its own next to the build (or as the first step), the gate after the build stays the source of truth.
+
+What it scans, among the stages the `target` reaches:
+
+- the **runtime base**, the image the target stage builds from (following `FROM <stage>`): its packages are in the image;
+- the **builder images**, the bases of the other stages and the images of `COPY --from=<image>`: they never run in production unless copied over, but they build what does, so they must be free of CVEs too (the supply chain of the build);
+- the **source** (`source: .`), its lockfiles (`go.mod`, `package-lock.json`, ...).
+
+Findings of any image fail like the gate (`enforce`, `false` reports them as warnings), the comment tells the runtime base and the builder images apart. Findings of the source are advisory unless `enforce-source: true`: lockfiles can list dependencies that never reach the image.
+
+It cannot see the packages added by `RUN apk add` / `apt-get install` or files copied from a builder stage: the gate still catches those after the build.
+
+| Input | Default | |
+|---|---|---|
+| `dockerfile` | `Dockerfile` | Path of the Dockerfile, needs the repository checked out |
+| `target` | last stage | Stage the build produces (`docker build --target`) |
+| `build-args` | empty | Newline separated `NAME=value` of the build, to resolve the global `ARG`s used by `FROM`. An image with an unresolved variable is skipped with a warning |
+| `source` | empty | Directory whose lockfiles are scanned (`fs://`), empty scans none |
+| `enforce` | `true` | Findings of any image of the Dockerfile fail |
+| `enforce-source` | `false` | Findings of the source fail |
+| `registry-user`, `registry-password` | empty | For a private base image only, Docker Hub images use `dockerhub-user` |
+| `dockerhub-user`, `dockerhub-password`, `severities`, `retries`, `scan-paths`, `vex-location`, `vex-author`, `github-token`, `pull-token` | | As the gate |
+
+Outputs: `scanned` (`false` when `scan-paths` skipped it), `findings` (`true` when any scan found vulnerabilities, advisory ones included) and `bases` (the external images, runtime base first). Exit codes are the gate's: 2 on enforced findings, 10 when an enforced scan cannot run (an advisory one only warns). The job summary holds each scanner report, the pull request comment (its own, one per Dockerfile) follows the gate's rules: a table per image with findings, the clean ones in the footer, nothing when clean unless an earlier run commented.
+
+```yaml
+  prescan:
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: streamingfast/actions/image-scan/prescan@v1
+        with:
+          dockerhub-user: ${{ secrets.DOCKER_SCOUT_USER }}
+          dockerhub-password: ${{ secrets.DOCKER_SCOUT_PASSWORD }}
+          github-token: ${{ secrets.PR_COMMENTER }}
+          dockerfile: Dockerfile
+          source: .
+```
+
+To skip the build when the prescan fails, make the build job `needs: prescan`: it then waits the few seconds of the prescan.
 
 ### `image-scan/weekly`
 

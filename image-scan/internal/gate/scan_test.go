@@ -53,7 +53,7 @@ func TestScanFindings(t *testing.T) {
 	assert.True(t, h.logHas("::error::critical,high vulnerabilities found in "+img), "an error annotation")
 	assert.NotContains(t, h.log.String(), "::warning::", "no warning annotation")
 	assert.Regexp(t, `(?m)^CVE-2025-1111  +critical  +openssl  +3.0.1-1  +no fix$`, h.log.String(), "the log names the CVEs")
-	assert.Regexp(t, `(?m)^CVE-2025-2222  +high  +golang.org/x/net  +0.10.0  +0.17.0$`, h.log.String(), "the log shows the fixed version")
+	assert.Regexp(t, `(?m)^CVE-2025-2222  +high  +golang.org/x/net  +0.10.0\+incompatible  +0.17.0$`, h.log.String(), "the log shows the fixed version")
 	assert.Len(t, h.scout.Calls, 2, "two scans, the report and the CVEs")
 	assert.Equal(t, 1, h.scout.Count("--format sarif"), "the CVEs come from a sarif scan")
 
@@ -242,20 +242,28 @@ func commentOf(t *testing.T, h *harness) string {
 }
 
 func TestScanCommentBody(t *testing.T) {
-	t.Run("clean is one line", func(t *testing.T) {
+	const title = "#### ✅ Image scan `" + img + "` "
+
+	t.Run("clean is the title and the footer", func(t *testing.T) {
 		h := newHarness(t, retries(1))
-		assert.Equal(t, "✅ Image scan: no critical/high vulnerabilities in "+img+"\n", commentOf(t, h))
+		assert.Equal(t, title+"(no critical/high vulnerabilities)\n\n<sub>`"+img+"`</sub>\n", commentOf(t, h))
 	})
 
-	t.Run("clean names the short digest when the report has it", func(t *testing.T) {
-		h := newHarness(t, retries(1))
+	t.Run("the footer names the short digest and links the full report", func(t *testing.T) {
+		h := newHarness(t, retries(1), config(func(c *gate.Config) { c.RunID, c.ServerURL = "42", "https://github.com" }))
 		h.fakeImage().CleanMarkdown = "digest\tsha256:d562353f9ef09d4eb64d75e0e5595268d2d64b21b180d6d6281c2bbcbd170e99\n"
-		assert.Equal(t, "✅ Image scan: no critical/high vulnerabilities in "+img+" (d562353f9ef0)\n", commentOf(t, h))
+		assert.True(t, strings.HasSuffix(commentOf(t, h),
+			"\n<sub>`ghcr.io/o/r:abc-amd64@sha256:d562353f9ef0` · [Full report](https://github.com/o/r/actions/runs/42)</sub>\n"))
 	})
 
 	t.Run("clean follows the severities", func(t *testing.T) {
 		h := newHarness(t, retries(1), config(func(c *gate.Config) { c.Severities = "critical, high,medium" }))
-		assert.Contains(t, commentOf(t, h), "no critical/high/medium vulnerabilities")
+		assert.Contains(t, commentOf(t, h), "(no critical/high/medium vulnerabilities)")
+	})
+
+	t.Run("clean has a fixed variant", func(t *testing.T) {
+		h := newHarness(t, retries(1))
+		assert.True(t, strings.HasPrefix(scan(t, h).FixedComment, title+"(fixed, no critical/high vulnerabilities left)\n"))
 	})
 
 	t.Run("clean with VEX counts the accepted CVEs", func(t *testing.T) {
@@ -263,28 +271,35 @@ func TestScanCommentBody(t *testing.T) {
 		fake := h.fakeImage()
 		fake.RC, fake.VexRC, fake.SARIF = testutil.Code(2), testutil.Code(0), tableSARIF(t)
 		comment := commentOf(t, h)
-		assert.True(t, strings.HasPrefix(comment, "✅ Image scan: no critical/high vulnerabilities in "+img+", 5 accepted via VEX\n"))
+		assert.True(t, strings.HasPrefix(comment, title+"(no critical/high vulnerabilities, 5 accepted via VEX)\n"))
 		assert.Contains(t, comment, "\n<details><summary>Accepted via VEX (5)</summary>\n", "and lists them collapsed")
 		assert.Contains(t, comment, "\n</details>\n", "closed")
 	})
 
-	t.Run("findings: the CVE table first, the scanner report collapsed", func(t *testing.T) {
+	t.Run("findings: the title counts them, the CVE table, the footer, no scanner report", func(t *testing.T) {
 		h := newHarness(t, retries(1))
 		findingsOf(h, tableSARIF(t))
 		comment := commentOf(t, h)
-		assert.True(t, strings.HasPrefix(comment, "### Vulnerabilities (5)\n"), "the CVE table comes first")
-		assert.Contains(t, comment, "\n<details><summary>Scanner report</summary>\n", "the scanner report is collapsed")
-		assert.Less(t, strings.Index(comment, "| CVE"), strings.Index(comment, "<details>"), "after the table")
-		assert.Contains(t, comment, "\n# findings in "+img+"\n", "holding the report")
-		assert.Contains(t, comment, "\n</details>\n", "closed")
+		assert.True(t, strings.HasPrefix(comment, "#### ❌ Image scan `"+img+"` (2 critical, 2 high, 1 unknown)\n\n| CVE |"), "the title then the table")
+		assert.True(t, strings.HasSuffix(comment, "\n<sub>`"+img+"`</sub>\n"), "the footer last")
+		assert.NotContains(t, comment, "# findings in "+img, "the scanner's report stays in the job summary")
+		assert.NotContains(t, comment, "<details>")
+		assert.Empty(t, scan(t, h).FixedComment)
 		assert.NotContains(t, scan(t, h).Report, "<details>", "the job summary report is not collapsed")
 	})
 
-	t.Run("advisory keeps the banner first", func(t *testing.T) {
+	t.Run("advisory warns under the title", func(t *testing.T) {
 		h := newHarness(t, retries(1), config(func(c *gate.Config) { c.Enforce = "false" }))
 		findingsOf(h, tableSARIF(t))
 		comment := commentOf(t, h)
-		assert.True(t, strings.HasPrefix(comment, "> [!WARNING]\n"))
-		assert.Contains(t, comment, "<details><summary>Scanner report</summary>", "and the collapsed report")
+		assert.True(t, strings.HasPrefix(comment, "#### ⚠️ Image scan `"+img+"` (2 critical, 2 high, 1 unknown)\n\n> [!WARNING]\n"))
+	})
+
+	t.Run("the title drops the digest of the image", func(t *testing.T) {
+		const digest = "sha256:d562353f9ef09d4eb64d75e0e5595268d2d64b21b180d6d6281c2bbcbd170e99"
+		h := newHarness(t, retries(1), config(func(c *gate.Config) { c.Image = "ghcr.io/o/r@" + digest }))
+		comment := commentOf(t, h)
+		assert.True(t, strings.HasPrefix(comment, "#### ✅ Image scan `ghcr.io/o/r` ("))
+		assert.Contains(t, comment, "<sub>`ghcr.io/o/r@sha256:d562353f9ef0`</sub>")
 	})
 }

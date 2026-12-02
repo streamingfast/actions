@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Add `image-scan/prescan`, which scans the base images of a Dockerfile from their registry before the build, and optionally the lockfiles of the source (`source`), so a vulnerable base fails in seconds instead of after the build. Findings of any image, the runtime base and the builder images alike, fail (`enforce`), those of the source are advisory unless `enforce-source`
+
+### Changed
+
+- Rework the `image-scan/gate` pull request comment: a title naming the image (without digest) and the count per severity, the CVE table with each CVE linked to its scanner page, and a footer with the short digest and a link to the full report of the run. The scanner's own report is no longer embedded in the comment (its unbalanced HTML leaked out of the collapsed block), it stays in the job summary
+- A clean run over the comment of an earlier failing run now says the vulnerabilities are fixed and keeps that earlier report below, collapsed
+
+### Fixed
+
+- Show the installed version in the `Installed` column of the CVE tables, it showed the affected range (like `<1.38.0-r9`). Percent-encoded purl versions are decoded
+
 ## v1.7.0
 
 ### Changed

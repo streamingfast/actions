@@ -31,8 +31,12 @@ func TestFindings(t *testing.T) {
 
 	assert.Equal(t, "openssl", byID["CVE-2025-1111"].Package, "package from the purl, without type and qualifiers")
 	assert.Equal(t, "golang.org/x/net", byID["CVE-2025-2222"].Package, "golang package keeps its module path")
-	assert.Equal(t, "3.0.1-1", byID["CVE-2025-1111"].Installed, "installed from affected_version")
-	assert.Equal(t, "0.10.0", byID["CVE-2025-2222"].Installed, "installed from the purl version otherwise")
+	assert.Equal(t, "3.0.1-1", byID["CVE-2025-1111"].Installed, "installed from the purl, not the affected range")
+	assert.Equal(t, "<3.0.2-1", byID["CVE-2025-1111"].Range, "the affected range")
+	assert.Equal(t, "0.10.0+incompatible", byID["CVE-2025-2222"].Installed, "installed from the purl version, decoded")
+	assert.Equal(t, "", byID["CVE-2025-2222"].Range, "no range when Scout gives none")
+	assert.Equal(t, "https://scout.docker.com/v/CVE-2025-1111", byID["CVE-2025-1111"].URL, "the scanner's page of the CVE")
+	assert.Equal(t, "", byID["CVE-2025-2222"].URL, "only an https link")
 	assert.Equal(t, "0.17.0", byID["CVE-2025-2222"].Fixed, "fixed version")
 	assert.Equal(t, "", byID["CVE-2025-1111"].Fixed, "'not fixed' is no fix")
 

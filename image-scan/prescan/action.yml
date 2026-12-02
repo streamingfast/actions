@@ -1,0 +1,111 @@
+name: image-scan prescan
+description: Scan the base images of a Dockerfile (and optionally the lockfiles of its source) before the image is built, to fail in seconds instead of after the build
+inputs:
+  dockerfile:
+    description: Path of the Dockerfile, relative to the workspace (the caller must check out the repository)
+    required: false
+    default: Dockerfile
+  target:
+    description: Stage of the image the build produces (docker build --target), the last stage when empty. Only the stages it reaches are scanned
+    required: false
+    default: ""
+  build-args:
+    description: |
+      Newline separated NAME=value, the build arguments of the image build (like the build-args of docker/build-push-action),
+      used to resolve the ARGs of FROM. An image whose variable has no value is skipped with a warning
+    required: false
+    default: ""
+  source:
+    description: |
+      Directory whose lockfiles (go.mod, package-lock.json, ...) are scanned too, like the build context ("."). Empty scans none.
+      Lockfiles list dependencies that may never reach the image, findings are advisory unless enforce-source
+    required: false
+    default: ""
+  enforce:
+    description: |
+      "true" fails on findings of any image of the Dockerfile: the runtime base (what the image ships) and the builder images
+      (other stages, COPY --from=<image>), build time only images must be free of CVEs too. "false" reports them as warnings
+    required: false
+    default: "true"
+  enforce-source:
+    description: '"true" fails on findings of the source lockfiles too, "false" reports them as warnings'
+    required: false
+    default: "false"
+  dockerhub-user:
+    description: Docker Hub user, required by the scanner
+    required: true
+  dockerhub-password:
+    description: Docker Hub password or personal access token
+    required: true
+  registry-user:
+    description: User to read a private base image from its registry, empty for public bases (Docker Hub images use dockerhub-user)
+    required: false
+    default: ""
+  registry-password:
+    description: Password to read a private base image from its registry
+    required: false
+    default: ""
+  severities:
+    description: Comma separated severities that fail the scan
+    required: false
+    default: critical,high
+  retries:
+    description: Attempts for infrastructure failures, findings are never retried
+    required: false
+    default: "3"
+  scan-paths:
+    description: Same as the gate, on a pull_request the prescan is skipped unless a changed file matches one (check out with fetch-depth 2)
+    required: false
+    default: ""
+  vex-location:
+    description: Same as the gate, OpenVEX documents whose not_affected statements suppress their CVE
+    required: false
+    default: ""
+  vex-author:
+    description: Regular expression of the VEX statement authors to accept
+    required: false
+    default: ".*"
+  github-token:
+    description: Token posting the pull request comment (needs pull-requests write)
+    required: false
+    default: ${{ github.token }}
+  pull-token:
+    description: Token pulling the image-scan container image (a private package of ghcr.io), see the gate
+    required: false
+    default: ${{ github.token }}
+outputs:
+  scanned:
+    description: '"true" when the prescan ran, "false" when scan-paths skipped it'
+    value: ${{ steps.run.outputs.scanned }}
+  findings:
+    description: '"true" when any scan found vulnerabilities, advisory ones included'
+    value: ${{ steps.run.outputs.findings || 'false' }}
+  bases:
+    description: Newline separated external images of the Dockerfile, the runtime base first
+    value: ${{ steps.run.outputs.bases }}
+runs:
+  using: composite
+  steps:
+    - name: Run the image-scan prescan
+      id: run
+      shell: bash
+      env:
+        IMAGE_SCAN_DOCKERFILE: ${{ inputs.dockerfile }}
+        IMAGE_SCAN_TARGET: ${{ inputs.target }}
+        IMAGE_SCAN_BUILD_ARGS: ${{ inputs.build-args }}
+        IMAGE_SCAN_SOURCE: ${{ inputs.source }}
+        IMAGE_SCAN_ENFORCE: ${{ inputs.enforce }}
+        IMAGE_SCAN_ENFORCE_SOURCE: ${{ inputs.enforce-source }}
+        IMAGE_SCAN_DOCKERHUB_USER: ${{ inputs.dockerhub-user }}
+        IMAGE_SCAN_DOCKERHUB_PASSWORD: ${{ inputs.dockerhub-password }}
+        IMAGE_SCAN_REGISTRY_USER: ${{ inputs.registry-user }}
+        IMAGE_SCAN_REGISTRY_PASSWORD: ${{ inputs.registry-password }}
+        IMAGE_SCAN_SEVERITIES: ${{ inputs.severities }}
+        IMAGE_SCAN_RETRIES: ${{ inputs.retries }}
+        IMAGE_SCAN_SCAN_PATHS: ${{ inputs.scan-paths }}
+        IMAGE_SCAN_VEX_LOCATION: ${{ inputs.vex-location }}
+        IMAGE_SCAN_VEX_AUTHOR: ${{ inputs.vex-author }}
+        IMAGE_SCAN_GITHUB_TOKEN: ${{ inputs.github-token }}
+        IMAGE_SCAN_PULL_TOKEN: ${{ inputs.pull-token }}
+        IMAGE_SCAN_PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: ${{ github.action_path }}/../run.sh prescan

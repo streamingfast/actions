@@ -20,9 +20,15 @@ type ScanResult struct {
 	// Report goes to the job summary in full: the CVE table, the CVEs suppressed by the VEX documents with their
 	// justification, then the scanner's own markdown report.
 	Report string
-	// Comment goes to the pull request comment, quieter: on findings the same with the scanner report collapsed, on a clean scan
-	// one line (with the CVEs accepted via VEX collapsed), which is only posted to update the comment of an earlier failing run.
+	// Comment goes to the pull request comment, quieter: a title naming the image and the counts per severity, the CVE table,
+	// the CVEs accepted via VEX collapsed and a footer with the digest and a link to the full report (the job summary). On a
+	// clean scan the title says so, the comment is only posted to update the one of an earlier failing run.
 	Comment string
+	// FixedComment replaces Comment on a clean scan when the pull request comment held findings: its title says they are fixed,
+	// the earlier report is kept below it, collapsed.
+	FixedComment string
+	// Active is the CVEs found, not suppressed by VEX, empty when they could not be read
+	Active []scout.Finding
 }
 
 // Ran tells whether the scanner gave a verdict.
@@ -51,14 +57,29 @@ func (g *Gate) sarifPass(ctx context.Context, image, vexLocation string) ([]scou
 // second is what the documents suppress. Only the first decides the outcome, the others are best effort (the scanner failing
 // there only drops the tables, with a warning).
 func (g *Gate) scan(ctx context.Context, image string) (ScanResult, error) {
-	var enforce bool
-	switch e := strings.ToLower(cmpOr(g.Config.Enforce, "true")); e {
-	case "true":
-		enforce = true
-	case "false":
-	default:
-		return ScanResult{}, fmt.Errorf("enforce must be true or false, got '%s'", g.Config.Enforce)
+	enforce, err := parseBool("enforce", g.Config.Enforce, true)
+	if err != nil {
+		return ScanResult{}, err
 	}
+	return g.scanTarget(ctx, image, enforce)
+}
+
+// parseBool reads a "true"/"false" input, empty is the default.
+func parseBool(name, value string, def bool) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "":
+		return def, nil
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return false, fmt.Errorf("%s must be true or false, got '%s'", name, value)
+}
+
+// scanTarget is scan with the enforcement given: the target is anything the scanner reads, an image, registry://<image> or
+// fs://<directory>.
+func (g *Gate) scanTarget(ctx context.Context, image string, enforce bool) (ScanResult, error) {
 	vexLocation := g.Config.VexLocation
 
 	level := "error"
@@ -119,8 +140,12 @@ func (g *Gate) scan(ctx context.Context, image string) (ScanResult, error) {
 	}
 
 	result.Findings = findings
+	result.Active = active
 	result.Report = g.buildReport(findings, enforce, active, suppressed, scoutReport)
-	result.Comment = g.buildComment(findings, enforce, active, suppressed, scoutReport, image)
+	result.Comment = g.buildComment(findings, enforce, active, suppressed, scoutReport, image, false)
+	if !findings {
+		result.FixedComment = g.buildComment(findings, enforce, active, suppressed, scoutReport, image, true)
+	}
 
 	if findings && !enforce {
 		g.Log.Warningf("Advisory mode (enforce: false): %s has vulnerabilities, the build is not failed", image)
@@ -154,35 +179,42 @@ func (g *Gate) buildReport(findings, enforce bool, active []scout.Finding, suppr
 	return b.String()
 }
 
-func (g *Gate) buildComment(findings, enforce bool, active []scout.Finding, suppressed []vex.Suppressed, scoutReport, image string) string {
+func (g *Gate) buildComment(findings, enforce bool, active []scout.Finding, suppressed []vex.Suppressed, scoutReport, image string, fixed bool) string {
 	var b strings.Builder
-	if !findings {
-		severities := strings.ReplaceAll(strings.ToLower(strings.ReplaceAll(cmpOr(g.Config.Severities, "critical,high"), " ", "")), ",", "/")
-		line := fmt.Sprintf("✅ Image scan: no %s vulnerabilities in %s", severities, image)
-		// The scanner's report names the digest, no extra call for it
-		if digest := sha256Digest.FindString(scoutReport); digest != "" {
-			line += fmt.Sprintf(" (%s)", digest[len("sha256:"):][:12])
-		}
+	accepted := func() {
 		if len(suppressed) > 0 {
-			line += fmt.Sprintf(", %d accepted via VEX", len(suppressed))
-		}
-		b.WriteString(line + "\n")
-		if len(suppressed) > 0 {
-			fmt.Fprintf(&b, "\n<details><summary>Accepted via VEX (%d)</summary>\n\nThe statements of `%s` mark them not affected. Each one must link its `risk-accepted` issue and go away when the fix ships.\n\n%s\n\n</details>\n",
+			fmt.Fprintf(&b, "<details><summary>Accepted via VEX (%d)</summary>\n\nThe statements of `%s` mark them not affected. Each one must link its `risk-accepted` issue and go away when the fix ships.\n\n%s\n\n</details>\n\n",
 				len(suppressed), g.Config.VexLocation, report.SuppressedMarkdown(suppressed, report.DefaultLimit))
 		}
+	}
+
+	if !findings {
+		severities := g.severityList()
+		status := fmt.Sprintf("no %s vulnerabilities", severities)
+		if fixed {
+			status = fmt.Sprintf("fixed, no %s vulnerabilities left", severities)
+		}
+		if len(suppressed) > 0 {
+			status += fmt.Sprintf(", %d accepted via VEX", len(suppressed))
+		}
+		fmt.Fprintf(&b, "%s\n\n", commentTitle("✅", image, status))
+		accepted()
+		b.WriteString(g.commentFooter(image, scoutReport))
 		return b.String()
 	}
 
+	icon := "❌"
+	if !enforce {
+		icon = "⚠️"
+	}
+	fmt.Fprintf(&b, "%s\n\n", commentTitle(icon, image, cmpOr(report.SeverityCounts(active), "vulnerabilities found")))
 	if !enforce {
 		b.WriteString(advisoryBanner)
 	}
 	if len(active) > 0 {
-		b.WriteString(g.vulnerabilitiesSection(active))
+		fmt.Fprintf(&b, "%s\n\n", report.FindingsMarkdown(active, report.DefaultLimit))
 	}
-	if len(suppressed) > 0 {
-		fmt.Fprintf(&b, "### Accepted via VEX (%d)\n\n%s\n\n", len(suppressed), report.SuppressedMarkdown(suppressed, report.DefaultLimit))
-	}
-	fmt.Fprintf(&b, "<details><summary>Scanner report</summary>\n\n%s\n\n</details>\n", scoutReport)
+	accepted()
+	b.WriteString(g.commentFooter(image, scoutReport))
 	return b.String()
 }
