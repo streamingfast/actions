@@ -57,14 +57,42 @@ func FindingsText(rows []scout.Finding) string {
 
 // FindingsMarkdown is the markdown table, at most limit rows.
 func FindingsMarkdown(rows []scout.Finding, limit int) string {
-	lines := []string{"| CVE | Severity | Package | Installed | Fixed |", "|---|---|---|---|---|"}
+	lines := []string{"| CVE | Severity | Package | Installed | Fixed in |", "|---|---|---|---|---|"}
 	for _, f := range head(rows, limit) {
-		lines = append(lines, fmt.Sprintf("| %s | %s | `%s` | %s | %s |", cell(f.ID, 0), f.Severity, cell(f.Package, 0), cell(f.Installed, 0), cell(fixedText(f.Fixed), 0)))
+		lines = append(lines, fmt.Sprintf("| %s | %s | `%s` | %s | %s |", cveLink(f), f.Severity, cell(f.Package, 0), cell(f.Installed, 0), cell(fixedText(f.Fixed), 0)))
 	}
 	if len(rows) > limit {
-		lines = append(lines, "", fmt.Sprintf("… and %d more, see the scanner report below", len(rows)-limit))
+		lines = append(lines, "", fmt.Sprintf("… and %d more, see the full report", len(rows)-limit))
 	}
 	return strings.Join(lines, "\n")
+}
+
+var linkUnsafe = strings.NewReplacer("(", "%28", ")", "%29", " ", "%20", "|", "%7C")
+
+// cveLink is the CVE id linked to the scanner's page of it, when known.
+func cveLink(f scout.Finding) string {
+	id := cell(f.ID, 0)
+	if f.URL == "" {
+		return id
+	}
+	return fmt.Sprintf("[%s](%s)", id, linkUnsafe.Replace(f.URL))
+}
+
+var severityOrder = []string{"critical", "high", "medium", "low", "unknown"}
+
+// SeverityCounts is the count of findings per severity, most severe first, like "1 critical, 2 high".
+func SeverityCounts(rows []scout.Finding) string {
+	counts := map[string]int{}
+	for _, f := range rows {
+		counts[f.Severity]++
+	}
+	var parts []string
+	for _, severity := range severityOrder {
+		if n := counts[severity]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, severity))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 func statementText(s vex.StatementOfSuppressed) string {

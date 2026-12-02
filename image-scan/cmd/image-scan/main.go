@@ -1,7 +1,7 @@
 // Command image-scan is the image-scan gate and weekly scan of streamingfast/actions, shipped as the
 // ghcr.io/streamingfast/image-scan container image next to the Docker Scout CLI.
 //
-// Usage: image-scan gate | weekly | version. Inputs come from the environment (IMAGE_SCAN_*, and the GITHUB_* variables of the
+// Usage: image-scan gate | prescan | weekly | version. Inputs come from the environment (IMAGE_SCAN_*, and the GITHUB_* variables of the
 // runner), see run.sh and the action.yml files.
 package main
 
@@ -31,7 +31,7 @@ func main() {
 
 func run(args []string) int {
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: image-scan gate|weekly|version")
+		fmt.Fprintln(os.Stderr, "usage: image-scan gate|prescan|weekly|version")
 		return 1
 	}
 
@@ -45,14 +45,16 @@ func run(args []string) int {
 	)
 	switch args[0] {
 	case "gate":
-		code, err = runGate(ctx, log)
+		code, err = runGate(ctx, log, (*gate.Gate).Run)
+	case "prescan":
+		code, err = runGate(ctx, log, (*gate.Gate).Prescan)
 	case "weekly":
 		code, err = runWeekly(ctx, log)
 	case "version":
 		fmt.Println(version)
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q, usage: image-scan gate|weekly|version\n", args[0])
+		fmt.Fprintf(os.Stderr, "unknown command %q, usage: image-scan gate|prescan|weekly|version\n", args[0])
 		return 1
 	}
 	if err != nil {
@@ -94,7 +96,8 @@ func scannerConfig(p retry.Policy, severities string) scanner.Config {
 	}
 }
 
-func runGate(ctx context.Context, log *gha.Logger) (int, error) {
+// runGate runs the gate or the prescan, which share their inputs (severities, VEX, scan-paths, enforce, the scanner).
+func runGate(ctx context.Context, log *gha.Logger, run func(*gate.Gate, context.Context) int) (int, error) {
 	p, err := policy()
 	if err != nil {
 		return 0, err
@@ -117,6 +120,13 @@ func runGate(ctx context.Context, log *gha.Logger) (int, error) {
 		ServerURL:       env("GITHUB_SERVER_URL"),
 		RunID:           env("GITHUB_RUN_ID"),
 		Arch:            env("RUNNER_ARCH"),
+		Prescan: gate.PrescanConfig{
+			Dockerfile:    env("IMAGE_SCAN_DOCKERFILE"),
+			Target:        env("IMAGE_SCAN_TARGET"),
+			BuildArgs:     env("IMAGE_SCAN_BUILD_ARGS"),
+			Source:        env("IMAGE_SCAN_SOURCE"),
+			EnforceSource: env("IMAGE_SCAN_ENFORCE_SOURCE"),
+		},
 	}
 
 	sc := &lazyScanner{cfg: scannerConfig(p, cfg.Severities), log: log}
@@ -132,7 +142,7 @@ func runGate(ctx context.Context, log *gha.Logger) (int, error) {
 		Retry:        p,
 		ChangedFiles: gate.GitChangedFiles(env("GITHUB_WORKSPACE")),
 	}
-	return g.Run(ctx), nil
+	return run(g, ctx), nil
 }
 
 func runWeekly(ctx context.Context, log *gha.Logger) (int, error) {

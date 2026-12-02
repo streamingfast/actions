@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs `image-scan <gate|weekly>` in the container image of this release, pinned by digest: the login and pull are retried (3 attempts,
+# Runs `image-scan <gate|prescan|weekly>` in the container image of this release, pinned by digest: the login and pull are retried (3 attempts,
 # linear backoff), then the action inputs (IMAGE_SCAN_*) and the GitHub context (GITHUB_*, RUNNER_*) go in by name, never on the
 # command line. Mounts: the runner temp directory (GITHUB_OUTPUT, GITHUB_STEP_SUMMARY), the workspace read-only (vex-location,
 # scan-paths) and the Docker config of the runner read-only (registry credentials of promote-tags). The exit code is the one of

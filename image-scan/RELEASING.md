@@ -4,11 +4,13 @@
 
 ```
 image-scan/
-  gate/action.yml, weekly/action.yml   the actions: inputs/outputs of v1, one step running run.sh
+  gate/action.yml, prescan/action.yml, weekly/action.yml
+                                       the actions: inputs/outputs of v1, one step running run.sh
   run.sh                               the shim: docker pull (3 attempts), docker run with the mounts and env
   Dockerfile                           Go program + Docker Scout CLI, every base pinned by digest
-  cmd/image-scan                       `image-scan gate|weekly|version`, reads IMAGE_SCAN_* and GITHUB_* from the environment
-  internal/gate                        scope, image, skip, scan, report, comment, promote
+  cmd/image-scan                       `image-scan gate|prescan|weekly|version`, reads IMAGE_SCAN_* and GITHUB_* from the environment
+  internal/gate                        scope, image, skip, scan, report, comment, promote, prescan
+  internal/dockerfile                  the base images of a Dockerfile (ARG, FROM, --from=) for the prescan
   internal/weekly                      weekly scan, one issue per CVE
   internal/scanner                     the Docker Scout subprocess: retries, exit codes, VEX validation
   internal/scout                       SARIF reading (rules, severities, purls)

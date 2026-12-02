@@ -20,17 +20,23 @@ func rows(t *testing.T) []scout.Finding {
 func TestFindingsText(t *testing.T) {
 	text := report.FindingsText(rows(t))
 	assert.Regexp(t, `(?m)^CVE-2025-1111  +critical +openssl .*no fix$`, text, "text table names the CVEs and says no fix")
-	assert.Regexp(t, `(?m)^CVE-2025-2222  +high  +golang.org/x/net  +0.10.0  +0.17.0$`, text)
+	assert.Regexp(t, `(?m)^CVE-2025-2222  +high  +golang.org/x/net  +0.10.0\+incompatible  +0.17.0$`, text)
 }
 
 func TestFindingsMarkdown(t *testing.T) {
 	md := report.FindingsMarkdown(rows(t), 100)
-	assert.Contains(t, md, "| CVE | Severity | Package | Installed | Fixed |\n", "markdown table has a header")
-	assert.Contains(t, md, "| CVE-2025-2222 | high | `golang.org/x/net` | 0.10.0 | 0.17.0 |\n", "markdown row")
+	assert.Contains(t, md, "| CVE | Severity | Package | Installed | Fixed in |\n", "markdown table has a header")
+	assert.Contains(t, md, "| CVE-2025-2222 | high | `golang.org/x/net` | 0.10.0+incompatible | 0.17.0 |\n", "markdown row")
+	assert.Contains(t, md, "| [CVE-2025-1111](https://scout.docker.com/v/CVE-2025-1111) | critical | `openssl` | 3.0.1-1 | no fix |", "the CVE links to the scanner's page")
 	assert.Contains(t, md, `musl`, "the pipe row is there")
 	assert.Contains(t, md, `1.2.3\|bad`, "markdown escapes pipes")
 	assert.Contains(t, report.FindingsMarkdown(rows(t), 2), "… and 3 more", "markdown is capped")
 	assert.NotContains(t, md, "… and")
+}
+
+func TestSeverityCounts(t *testing.T) {
+	assert.Equal(t, "2 critical, 2 high, 1 unknown", report.SeverityCounts(rows(t)), "most severe first")
+	assert.Equal(t, "", report.SeverityCounts(nil))
 }
 
 func TestStatementCells(t *testing.T) {

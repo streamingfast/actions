@@ -39,6 +39,8 @@ type Config struct {
 	ServerURL string
 	RunID     string
 	Arch      string // runner architecture: X64 or ARM64
+
+	Prescan PrescanConfig
 }
 
 // Scanner is the scanner as the gate uses it.

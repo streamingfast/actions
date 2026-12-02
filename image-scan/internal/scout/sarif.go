@@ -7,6 +7,7 @@ package scout
 
 import (
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -14,12 +15,16 @@ import (
 )
 
 // Finding is one CVE of a report. Severity is critical, high, medium, low or unknown, Fixed is empty when there is no fix.
+// Installed is the version in the image, Range the affected versions (like <1.38.0-r9) and URL the scanner's page of the CVE,
+// both empty when unknown.
 type Finding struct {
 	ID        string `json:"id"`
 	Severity  string `json:"severity"`
 	Package   string `json:"package"`
 	Installed string `json:"installed"`
+	Range     string `json:"range,omitzero"`
 	Fixed     string `json:"fixed"`
+	URL       string `json:"url,omitzero"`
 }
 
 type sarifDoc struct {
@@ -41,6 +46,7 @@ type text struct {
 
 type sarifRule struct {
 	ID               string         `json:"id"`
+	HelpURI          string         `json:"helpUri"`
 	Help             text           `json:"help"`
 	FullDescription  text           `json:"fullDescription"`
 	ShortDescription text           `json:"shortDescription"`
@@ -160,6 +166,10 @@ func purlVersion(s string) string {
 	if i := strings.IndexAny(after, "?#"); i >= 0 {
 		after = after[:i]
 	}
+	// a purl percent-encodes its version (1.0%2Bincompatible)
+	if decoded, err := url.PathUnescape(after); err == nil {
+		return decoded
+	}
 	return after
 }
 
@@ -174,20 +184,52 @@ func (r sarifRule) pkg() string {
 	return purlName(name)
 }
 
+// installed is the version of the purl: Scout's affected_version is the affected range (like <1.38.0-r9), not the version in
+// the image, it is used only when it names a single version.
 func (r sarifRule) installed() string {
-	installed, ok := r.prop("affected_version")
-	if !ok {
-		if purl := r.purl(); strings.Contains(purl, "@") {
-			installed = purlVersion(purl)
+	if purl := r.purl(); strings.Contains(purl, "@") {
+		if v := purlVersion(purl); v != "" {
+			return v
 		}
 	}
-	if installed != "" {
-		return installed
+	if purl := r.field("Package"); strings.HasPrefix(purl, "pkg:") && strings.Contains(purl, "@") {
+		if v := purlVersion(purl); v != "" {
+			return v
+		}
 	}
-	if v := purlVersion(r.field("Affected version")); v != "" {
-		return v
+	for _, v := range []string{r.affected(), r.field("Affected version")} {
+		if v != "" && !isRange(v) {
+			return v
+		}
 	}
 	return "unknown"
+}
+
+func (r sarifRule) affected() string {
+	v, _ := r.prop("affected_version")
+	return v
+}
+
+// isRange tells a version range (<1.2, >=1.0 <2.0, 1.0 || 2.0) from a single version.
+func isRange(v string) bool {
+	return strings.ContainsAny(v, "<>=~^*, |")
+}
+
+// affectedRange is the affected range of the CVE, empty when Scout names a single version.
+func (r sarifRule) affectedRange() string {
+	v := cmpOr(r.affected(), r.field("Affected range"))
+	if isRange(v) {
+		return v
+	}
+	return ""
+}
+
+// url is the scanner's page of the CVE, only an https one.
+func (r sarifRule) url() string {
+	if strings.HasPrefix(r.HelpURI, "https://") {
+		return r.HelpURI
+	}
+	return ""
 }
 
 var noFix = regexp.MustCompile(`(?i)^(|not fixed|none|n/a)$`)
@@ -223,7 +265,8 @@ func Findings(data []byte) []Finding {
 	var rows []Finding
 	for _, run := range doc.Runs {
 		for _, rule := range run.Tool.Driver.Rules {
-			rows = append(rows, Finding{ID: rule.ID, Severity: rule.severity(), Package: rule.pkg(), Installed: rule.installed(), Fixed: rule.fixed()})
+			rows = append(rows, Finding{ID: rule.ID, Severity: rule.severity(), Package: rule.pkg(), Installed: rule.installed(),
+				Range: rule.affectedRange(), Fixed: rule.fixed(), URL: rule.url()})
 		}
 	}
 	for _, id := range resultIDs(doc) {
