@@ -15,6 +15,10 @@
 
 - Show the installed version in the `Installed` column of the CVE tables, it showed the affected range (like `<1.38.0-r9`). Percent-encoded purl versions are decoded
 
+### Security
+
+- Accept two new high findings of the `ghcr.io/streamingfast/image-scan` scanner image through `.github/vex/image-scan.openvex.json`, neither has a fix it can take yet: `CVE-2026-140044` (busybox, the flaw is the `busybox-extras-openrc` httpd service, not installed) and `GHSA-8r27-mm5g-38ww` (`blakesmith/ar` vendored in the Docker Scout CLI, a panic on a crafted `.deb` of the scanned image). They failed the self-scan of the image build and blocked the release of the changes above
+
 ## v1.7.0
 
 ### Changed
