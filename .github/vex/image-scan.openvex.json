@@ -2,8 +2,8 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/streamingfast/actions/.github/vex/image-scan.openvex.json",
   "author": "Platform Team <platform@streamingfast.io>",
-  "timestamp": "2026-11-26T10:00:00Z",
-  "version": 1,
+  "timestamp": "2026-12-08T10:00:00Z",
+  "version": 2,
   "statements": [
     {
       "vulnerability": {
@@ -123,6 +123,40 @@
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "Risk accepted in the pull request adding this statement. musl 1.2.6-r3 of Alpine 3.24. The flaw is regcomp with an untrusted regular expression, image-scan matches with the Go regexp package and its git diff compiles no pattern from the scanned repository. Fixed in musl 1.2.6-r6, remove when Alpine 3.24 ships it.",
       "timestamp": "2026-11-26T10:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140044"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/streamingfast/image-scan?repository_url=ghcr.io"
+        },
+        {
+          "@id": "pkg:oci/streamingfast/image-scan"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Risk accepted in the pull request adding this statement. busybox 1.37.0-r32 of Alpine 3.24. The flaw is the OpenRC service of busybox-extras-openrc starting BusyBox httpd as root on / without a document root, the image installs neither busybox-extras nor OpenRC and starts no httpd. Fixed in busybox 1.38.0-r9, remove when Alpine 3.24 ships it.",
+      "timestamp": "2026-12-08T10:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-8r27-mm5g-38ww"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/streamingfast/image-scan?repository_url=ghcr.io"
+        },
+        {
+          "@id": "pkg:oci/streamingfast/image-scan"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "Risk accepted in the pull request adding this statement. github.com/blakesmith/ar 0.0.0-20190502131153-809d4375e1fb vendored in the Docker Scout CLI binary. An ar archive member with a negative size panics the reader, the only archives read are the .deb packages inside the image this action scans, built by the calling repository, and a panic would only abort a scan. No fixed version published, remove when docker/scout-cli drops or fixes it.",
+      "timestamp": "2026-12-08T10:00:00Z"
     }
   ]
 }
